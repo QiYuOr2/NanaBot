@@ -142,4 +142,4 @@ pnpm app deploy all
 
 ---
 
-本项目基于 [MIT License](./LICENSE) 开源，仅供学习交流与个人自建使用，请遵守 B 站及 QQ 开放平台相关规范。
+本项目基于 [MIT License](./LICENSE) 开源，仅供学习交流使用，请遵守 B 站及 QQ 开放平台相关规范。
