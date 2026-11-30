@@ -28,7 +28,7 @@ NanaBot 是基于 pnpm workspace 与 Vite+（`vp`）的 TypeScript Monorepo，�
 ## 核心不变量
 
 - **账号与通道隔离**：`up[].qqAccount` 必须显式指定，不做默认回退；通道以 `accounts[].provider` 为准；单账号停用、缺凭据或失败时只跳过自身，绝不转发到其他账号或切换通道。
-- **发送失败与 `@all` 语义**：官方与 NapCat 通道无论成败均写推送日志，失败须抛出原始错误；官方 `{@all}`（`<qqbot-at-everyone />`）发送失败时**严禁**去掉提醒后降级重发。
+- **发送失败与 `@all` 语义**：官方与 NapCat 通道无论成败均写推送日志，失败须抛出原始错误；官方 `{@all}`（`<qqbot-at-everyone />`）仅在因每日次数/额度限制失败时由业务层去掉提醒降级重发并向管理群发简化提示，其余权限或错误仍严禁降级。
 - **配置编辑保注释**：通过 `@nana/config` 原子更新 `nana.config.yaml` 时保留原有注释；群映射发送时实时读取，无需重启 bot。
 - **安全与脱敏**：
   - `apps/site` 除登录鉴权、`/api/health` 与 `/api/status` 外，其余页面与 API 均受 `NANA_AUTH_TOKEN` 保护；日志接口必须拒绝路径越界与符号链接。
