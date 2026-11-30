@@ -293,6 +293,7 @@ async function main(): Promise<void> {
           notifyGroupIds: streamerConfig.notifyGroups,
           messages: streamerConfig.messages,
           gracePeriodMs: streamerConfig.gracePeriodMs,
+          disconnectGracePeriodMs: streamerConfig.disconnectGracePeriodMs,
           minNormalLiveMs: streamerConfig.minNormalLiveMs,
         },
       );

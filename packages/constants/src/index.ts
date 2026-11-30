@@ -72,6 +72,9 @@ export const PUSH_PURPOSE_LABELS: Record<PushLogPurpose, string> = {
 /** 直播异常中断（超管切断 / 直播时长不足）的默认宽限期（秒）：10 分钟。 */
 export const LIVE_GRACE_PERIOD_SECONDS = 600;
 
+/** 正常时长直播发生断流（下播信号或轮询发现不在播）的默认防抖宽限期（秒）：5 分钟。 */
+export const LIVE_DISCONNECT_GRACE_PERIOD_SECONDS = 300;
+
 /** 视为正常下播的最短直播时长（秒）：30 分钟，不足此时长下播进入宽限期。 */
 export const LIVE_MIN_NORMAL_DURATION_SECONDS = 1800;
 

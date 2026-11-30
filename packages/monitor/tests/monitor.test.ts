@@ -77,6 +77,7 @@ type SetupOptions = {
   sinks?: MonitorSink[];
   logger?: MonitorLogger;
   gracePeriodMs?: number;
+  disconnectGracePeriodMs?: number;
   minNormalLiveMs?: number;
   checkLiveStatus?: () => Promise<boolean>;
 };
@@ -95,6 +96,7 @@ function setup(options: SetupOptions = {}): {
     streamer: options.streamer ?? "Nana",
     messages: options.messages,
     gracePeriodMs: options.gracePeriodMs,
+    disconnectGracePeriodMs: options.disconnectGracePeriodMs,
     minNormalLiveMs: options.minNormalLiveMs,
     checkLiveStatus: options.checkLiveStatus,
     source: fake.source,
@@ -352,12 +354,33 @@ test("source 映射：仅把 CUT_OFF 映射为超管切断事件，普通 WARNIN
   expect(toRoomCutOffEvent(warnMessage)).toBeUndefined();
 });
 
-test("直播时长 ≥ 30 分钟的普通下播立即发出 live.ended，不进宽限期", async () => {
+test("直播时长 ≥ 30 分钟的普通下播默认进入 5 分钟断流防抖宽限期，到期仍未重开再以原时间发出 live.ended", async () => {
   vi.useFakeTimers();
   const ctx = setup({
     roomId: 123,
     streamer: "Nana",
     messages: { liveStart: "{uname}开播了 {@all}" },
+  });
+
+  const endAt = new Date(T0.getTime() + 30 * 60 * 1000);
+  await ctx.handlers().onLiveStart({ timestamp: T0, hasLiveTime: true });
+  await ctx.handlers().onLiveEnd({ timestamp: endAt });
+
+  expect(ctx.monitor.isInGracePeriod()).toBe(true);
+  expect(ctx.events.map((item) => item.type)).toEqual(["live.started"]);
+
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(ctx.monitor.isInGracePeriod()).toBe(false);
+  expect(ctx.events.map((item) => item.type)).toEqual(["live.started", "live.ended"]);
+  expect(ctx.events[1]).toMatchObject({ type: "live.ended", timestamp: endAt, reason: "normal" });
+});
+
+test("关闭断流防抖宽限期（disconnectGracePeriodMs=0）时，直播时长 ≥ 30 分钟下播立即发出 live.ended", async () => {
+  vi.useFakeTimers();
+  const ctx = setup({
+    roomId: 123,
+    streamer: "Nana",
+    disconnectGracePeriodMs: 0,
   });
 
   const endAt = new Date(T0.getTime() + 30 * 60 * 1000);
@@ -405,8 +428,12 @@ test("直播时长 < 30 分钟触发下播进入宽限期，期间重开不带 @
   vi.advanceTimersByTime(15 * 60 * 1000);
   expect(ctx.events).toHaveLength(2);
 
-  // 总时长累计达到 40 分钟后再下播：立即正常下播
+  // 总时长累计达到 40 分钟后再下播：进入 5 分钟断流防抖宽限期，到期后以原时间正常下播
   await ctx.handlers().onLiveEnd({ timestamp: finalEndAt });
+  expect(ctx.monitor.isInGracePeriod()).toBe(true);
+  expect(ctx.events).toHaveLength(2);
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(ctx.monitor.isInGracePeriod()).toBe(false);
   expect(ctx.events[2]).toMatchObject({
     type: "live.ended",
     timestamp: finalEndAt,
@@ -573,11 +600,52 @@ test("syncLiveState 初始化在播状态后，短时断流同样进入宽限期
   // 宽限期内再次轮询：依然被接管
   expect(ctx.monitor.handlePollOffline(new Date(pollAt.getTime() + 60_000))).toBe(true);
 
-  // 恢复后超过 30 分钟再轮询离线：允许轮询直接收尾
+  // 恢复后超过 30 分钟再轮询离线：先进入 5 分钟断流防抖宽限期，不立即掐断
   await ctx.handlers().onLiveStart({
     timestamp: new Date(pollAt.getTime() + 120_000),
     hasLiveTime: true,
   });
   expect(ctx.events.at(-1)?.type).toBe("live.resumed");
-  expect(ctx.monitor.handlePollOffline(new Date(T0.getTime() + 35 * 60 * 1000))).toBe(false);
+  const pollAt35 = new Date(T0.getTime() + 35 * 60 * 1000);
+  expect(ctx.monitor.handlePollOffline(pollAt35)).toBe(true);
+  expect(ctx.monitor.isInGracePeriod()).toBe(true);
+
+  // 5 分钟到期仍未恢复：发出 reason="poll" 的 live.ended，时间戳保留初次断流时间
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(ctx.monitor.isInGracePeriod()).toBe(false);
+  expect(ctx.events.at(-1)).toMatchObject({
+    type: "live.ended",
+    timestamp: pollAt35,
+    reason: "poll",
+  });
+});
+
+test("播满 30 分钟后轮询发现短暂断流：进入 5 分钟宽限期，到期校验仍在播则静默恢复不断场", async () => {
+  vi.useFakeTimers();
+  const checkLiveStatus = vi.fn(async () => true);
+  const ctx = setup({
+    roomId: 123,
+    streamer: "Nana",
+    gracePeriodMs: 10 * 60 * 1000,
+    disconnectGracePeriodMs: 5 * 60 * 1000,
+    minNormalLiveMs: 30 * 60 * 1000,
+    checkLiveStatus,
+  });
+
+  await ctx.handlers().onLiveStart({ timestamp: T0, hasLiveTime: true });
+  const glitchAt = new Date(T0.getTime() + 88 * 60 * 1000);
+
+  expect(ctx.monitor.handlePollOffline(glitchAt)).toBe(true);
+  expect(ctx.monitor.isInGracePeriod()).toBe(true);
+  expect(ctx.events.map((item) => item.type)).toEqual(["live.started"]);
+
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(checkLiveStatus).toHaveBeenCalledTimes(1);
+  expect(ctx.monitor.isInGracePeriod()).toBe(false);
+  expect(ctx.events.map((item) => item.type)).toEqual(["live.started", "live.resumed"]);
+  expect(ctx.events[1]).toMatchObject({
+    type: "live.resumed",
+    interruptedBy: "disconnect",
+    silent: true,
+  });
 });

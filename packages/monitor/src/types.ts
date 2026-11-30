@@ -1,8 +1,8 @@
-/** 触发下播宽限期的异常中断原因。 */
-export type LiveInterruptionReason = "cut_off" | "short_live";
+/** 触发下播宽限期的中断原因（超管切断 / 直播时长不足 / 正常时长断流防抖）。 */
+export type LiveInterruptionReason = "cut_off" | "short_live" | "disconnect";
 
 /** 最终确认下播的原因。 */
-export type LiveEndReason = "normal" | "cut_off" | "short_live";
+export type LiveEndReason = "normal" | "cut_off" | "short_live" | "poll";
 
 export interface MonitorMessageConfig {
   liveStart: string;
@@ -23,6 +23,8 @@ export interface MonitorFeatureOptions {
   messages?: Partial<MonitorMessageConfig>;
   /** 异常中断（超管切断 / 直播时长不足）的宽限期（毫秒）。默认 10 分钟；0 表示关闭宽限期。 */
   gracePeriodMs?: number;
+  /** 正常时长直播断流（下播信号或轮询不在播）的防抖宽限期（毫秒）。默认 5 分钟；0 表示关闭。 */
+  disconnectGracePeriodMs?: number;
   /** 视为正常下播的最短直播时长（毫秒）。不足此时长触发下播进入宽限期。默认 30 分钟；0 表示不按时长判定。 */
   minNormalLiveMs?: number;
 }
