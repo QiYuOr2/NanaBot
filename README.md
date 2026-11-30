@@ -86,7 +86,7 @@ pnpm app deploy all
 
 1. 在 [QQ 开放平台](https://q.qq.com/) 创建机器人，写入 `QQ_BOT_APP_ID` / `QQ_BOT_APP_SECRET`（或运行 `vp run @nana/bot#qq:bind <accountId>`）。
 2. 启动 Bot 后在目标群 `@机器人` 发任意消息，再在 Web 面板「设置 → QQ 群映射」绑定 `openid`（或离线运行 `vp run @nana/bot#qq:discover <accountId>`）。
-3. 需由群主开启「机器人主动在群聊内发言」；使用 `{@all}` 要求机器人为群管理员（每群每天限 1 次，失败不降级重发）。
+3. 需由群主开启「机器人主动在群聊内发言」；使用 `{@all}` 要求机器人为群管理员（每群每天限 1 次；因次数受限失败时自动去掉提醒降级重发并简报管理群，其余权限失败不降级）。
 
 详见 [`@nana/qq` 文档](./packages/qq/README.md)。
 
