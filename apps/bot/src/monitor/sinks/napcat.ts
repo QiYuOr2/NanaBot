@@ -1,5 +1,6 @@
 import type { PushLogPurpose } from "@nana/constants";
 import type { MonitorEvent, MonitorSink } from "@nana/monitor";
+import { isAtAllQuotaLimitError } from "@nana/qq";
 import { atAllPart, textPart, type MessagePart } from "../../message/parts.ts";
 import type { FeatureContext } from "../../core";
 
@@ -101,14 +102,42 @@ async function sendGroupText(
         messageSegments,
       );
     } catch (error) {
+      let finalError = error;
+      const hasAtAll = messageSegments.some((segment) => segment.type === "atAll");
+      if (hasAtAll && isAtAllQuotaLimitError(error) && content) {
+        try {
+          await context.sendGroupMsg(
+            groupId,
+            { purpose: options.purpose, content, subject: streamer },
+            [textPart(content)],
+          );
+          context.logger.warn(
+            `[直播监控] 向群 ${groupId} 发送 "${streamer}" ${options.actionName}因 @全体 次数限制失败，已降级重发`,
+          );
+          await context.sendAdminMsg(
+            [
+              textPart(
+                `向群 ${groupId} 发送 "${streamer}" ${options.actionName}时 @全体 次数受限，已降级重发`,
+              ),
+            ],
+            { purpose: "notification", label: "降级通知" },
+          );
+          continue;
+        } catch (fallbackError) {
+          finalError = fallbackError;
+        }
+      }
+
       context.logger.error(
         `[直播监控] 向群 ${groupId} 发送 "${streamer}" ${options.actionName}失败`,
-        error,
+        finalError,
       );
       await context.sendAdminMsg(
         [
           textPart(`向群 ${groupId} 发送 "${streamer}" ${options.actionName}失败`),
-          textPart(`错误信息: ${error instanceof Error ? error.message : JSON.stringify(error)}`),
+          textPart(
+            `错误信息: ${finalError instanceof Error ? finalError.message : JSON.stringify(finalError)}`,
+          ),
         ],
         { purpose: "notification", label: "错误" },
       );

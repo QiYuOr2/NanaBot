@@ -75,7 +75,19 @@ interface SentGroup {
   hasAtAll: boolean;
 }
 
-function createContext(sent: SentGroup[]): FeatureContext {
+interface SentAdmin {
+  purpose: string;
+  label?: string;
+  text: string;
+}
+
+function createContext(
+  sent: SentGroup[],
+  options: {
+    adminSent?: SentAdmin[];
+    onSendGroup?: (groupId: number, segments: MessagePart[]) => void;
+  } = {},
+): FeatureContext {
   return {
     accountId: "test",
     adminGroupId: 999999,
@@ -86,13 +98,20 @@ function createContext(sent: SentGroup[]): FeatureContext {
     sendMessage: async () => {},
     onCleanup: () => {},
     sendAdminText: async () => {},
-    sendAdminMsg: async () => {},
-    sendGroupMsg: async (groupId, options, segments: MessagePart[]) => {
+    sendAdminMsg: async (segments, meta) => {
+      options.adminSent?.push({
+        purpose: meta.purpose,
+        label: meta.label,
+        text: segments.map((segment) => (segment.type === "text" ? segment.text : "")).join(""),
+      });
+    },
+    sendGroupMsg: async (groupId, groupOptions, segments: MessagePart[]) => {
+      options.onSendGroup?.(groupId, segments);
       const text = segments
         .map((segment) => (segment.type === "text" ? segment.text : ""))
         .join("");
       const hasAtAll = segments.some((segment) => segment.type === "atAll");
-      sent.push({ groupId, purpose: options.purpose, text, hasAtAll });
+      sent.push({ groupId, purpose: groupOptions.purpose, text, hasAtAll });
       return "通知群";
     },
   };
@@ -408,4 +427,100 @@ test("播满 30 分钟后中途闪断撞上轮询兜底：进入 5 分钟宽限�
   expect(env.summaries).toEqual([{ sessionId: 1, closeReason: "poll" }]);
 
   await env.cleanup();
+});
+
+test("@全体因每日次数限制失败时去掉 @all 降级重发，并向管理员群发简化降级通知", async () => {
+  vi.useFakeTimers();
+  const rootDir = createRootDir();
+  const sent: SentGroup[] = [];
+  const adminSent: SentAdmin[] = [];
+  const monitors = new Map<number, MonitorController>();
+  const { QQSendError } = await import("@nana/qq");
+
+  const context = createContext(sent, {
+    adminSent,
+    onSendGroup: (_groupId, segments) => {
+      if (segments.some((segment) => segment.type === "atAll")) {
+        throw new QQSendError("@全体成员每日额度已耗尽", { code: 40034100 });
+      }
+    },
+  });
+
+  const monitorFeature = createMonitorFeature({
+    rootDir,
+    monitors,
+    checkLiveStatus: async () => false,
+  });
+
+  const stopMonitor = await monitorFeature.setup(context, {
+    roomId: baseStreamer.roomId,
+    streamer: baseStreamer.streamer,
+    notifyEnabled: true,
+    notifyGroupIds: [200001],
+    messages: baseStreamer.messages,
+  });
+
+  await captured.handlers?.onLiveStart({ timestamp: T0, hasLiveTime: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(sent).toEqual([
+    {
+      groupId: 200001,
+      purpose: "live.start",
+      text: "饭总开播了 https://live.bilibili.com/4629447",
+      hasAtAll: false,
+    },
+  ]);
+  expect(adminSent).toEqual([
+    {
+      purpose: "notification",
+      label: "降级通知",
+      text: '向群 200001 发送 "饭总" 开播通知时 @全体 次数受限，已降级重发',
+    },
+  ]);
+
+  if (typeof stopMonitor === "function") await stopMonitor();
+});
+
+test("@全体因非次数限制权限错误失败时，不降级重发并发送完整错误通知", async () => {
+  vi.useFakeTimers();
+  const rootDir = createRootDir();
+  const sent: SentGroup[] = [];
+  const adminSent: SentAdmin[] = [];
+  const monitors = new Map<number, MonitorController>();
+  const { QQSendError } = await import("@nana/qq");
+
+  const context = createContext(sent, {
+    adminSent,
+    onSendGroup: () => {
+      throw new QQSendError("机器人不是群管理员", { code: 40034105 });
+    },
+  });
+
+  const monitorFeature = createMonitorFeature({
+    rootDir,
+    monitors,
+    checkLiveStatus: async () => false,
+  });
+
+  const stopMonitor = await monitorFeature.setup(context, {
+    roomId: baseStreamer.roomId,
+    streamer: baseStreamer.streamer,
+    notifyEnabled: true,
+    notifyGroupIds: [200001],
+    messages: baseStreamer.messages,
+  });
+
+  await captured.handlers?.onLiveStart({ timestamp: T0, hasLiveTime: true });
+
+  expect(sent).toEqual([]);
+  expect(adminSent).toEqual([
+    {
+      purpose: "notification",
+      label: "错误",
+      text: '向群 200001 发送 "饭总" 开播通知失败错误信息: 机器人不是群管理员',
+    },
+  ]);
+
+  if (typeof stopMonitor === "function") await stopMonitor();
 });

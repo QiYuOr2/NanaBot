@@ -1,5 +1,5 @@
 export { QQClient } from "./client.ts";
-export { QQSendError } from "./errors.ts";
+export { isAtAllQuotaLimitError, QQSendError } from "./errors.ts";
 export type { QQSendErrorKind } from "./errors.ts";
 export type {
   QQClientOptions,
