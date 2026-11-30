@@ -61,7 +61,11 @@ export function createMonitorFeature(registration: MonitorFeatureRegistration = 
         : options.uid !== undefined
           ? async () => {
               const statusByUid = await live.getLiveStatusByUids([options.uid!]);
-              return statusByUid[String(options.uid)]?.live_status === 1;
+              const info = statusByUid[String(options.uid)];
+              if (!info) {
+                throw new Error(`未查询到 uid=${options.uid} 的直播状态`);
+              }
+              return info.live_status === 1;
             }
           : undefined;
 

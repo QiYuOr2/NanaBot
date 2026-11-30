@@ -13,6 +13,9 @@ import type {
 /** 异常中断（超管切断 / 直播时长不足）的默认宽限期：10 分钟。 */
 export const DEFAULT_GRACE_PERIOD_MS = 10 * 60 * 1000;
 
+/** 正常时长直播断流（下播信号或轮询不在播）的默认防抖宽限期：5 分钟。 */
+export const DEFAULT_DISCONNECT_GRACE_PERIOD_MS = 5 * 60 * 1000;
+
 /** 视为正常下播的最短直播时长：30 分钟。 */
 export const DEFAULT_MIN_NORMAL_LIVE_MS = 30 * 60 * 1000;
 
@@ -26,6 +29,10 @@ type MonitorPhase = "offline" | "live" | "ending";
 export function createMonitor(options: CreateMonitorOptions): MonitorController {
   const logger = options.logger ?? consoleLogger;
   const gracePeriodMs = Math.max(0, options.gracePeriodMs ?? DEFAULT_GRACE_PERIOD_MS);
+  const disconnectGracePeriodMs = Math.max(
+    0,
+    options.disconnectGracePeriodMs ?? DEFAULT_DISCONNECT_GRACE_PERIOD_MS,
+  );
   const minNormalLiveMs = Math.max(0, options.minNormalLiveMs ?? DEFAULT_MIN_NORMAL_LIVE_MS);
   const unrefTimers = options.unrefTimers ?? true;
 
@@ -34,6 +41,7 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
   let liveStartedAt: Date | undefined;
   let endingSince: Date | undefined;
   let endingReason: LiveInterruptionReason | undefined;
+  let endingFinalReason: LiveEndReason | undefined;
   let cutOffReason: string | undefined;
   let lastCutOffAt: number | undefined;
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +66,7 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
     clearGraceTimer();
     endingSince = undefined;
     endingReason = undefined;
+    endingFinalReason = undefined;
     cutOffReason = undefined;
     lastCutOffAt = undefined;
   }
@@ -92,6 +101,8 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
     graceTimer = undefined;
     const targetEndedAt = endingSince ?? new Date();
     const targetReason = endingReason ?? "short_live";
+    const targetFinalReason =
+      endingFinalReason ?? (targetReason === "disconnect" ? "normal" : targetReason);
     const targetCutOffReason = cutOffReason;
 
     if (options.checkLiveStatus) {
@@ -131,25 +142,27 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
     if (phase !== "ending" || !subscription) {
       return;
     }
-    finalizeLiveEnd(targetEndedAt, targetReason, targetCutOffReason);
+    finalizeLiveEnd(targetEndedAt, targetFinalReason, targetCutOffReason);
   }
 
   function enterGracePeriod(
     timestamp: Date,
     reason: LiveInterruptionReason,
-    nextCutOffReason?: string,
+    durationMs: number,
+    options?: { finalReason?: LiveEndReason; cutOffReason?: string },
   ): void {
     phase = "ending";
     endingReason = reason;
+    endingFinalReason = options?.finalReason ?? (reason === "disconnect" ? "normal" : reason);
     endingSince = endingSince ?? timestamp;
-    if (nextCutOffReason !== undefined) {
-      cutOffReason = nextCutOffReason;
+    if (options?.cutOffReason !== undefined) {
+      cutOffReason = options.cutOffReason;
     }
 
     clearGraceTimer();
     graceTimer = setTimeout(() => {
       void onGraceExpired();
-    }, gracePeriodMs);
+    }, durationMs);
     if (unrefTimers) {
       graceTimer.unref?.();
     }
@@ -263,7 +276,10 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
       logger.log(`[${event.timestamp.toISOString()}] ${text}`);
 
       if (gracePeriodMs > 0) {
-        enterGracePeriod(event.timestamp, "cut_off", reason);
+        enterGracePeriod(event.timestamp, "cut_off", gracePeriodMs, {
+          finalReason: "cut_off",
+          cutOffReason: reason,
+        });
         logger.log(
           `[直播监控] ${options.streamer} 被超管切断，进入 ${Math.round(gracePeriodMs / 1000)} 秒宽限期`,
         );
@@ -283,9 +299,21 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
           0,
           Math.floor((event.timestamp.getTime() - (liveStartedAt?.getTime() ?? 0)) / 60_000),
         );
-        enterGracePeriod(event.timestamp, "short_live");
+        enterGracePeriod(event.timestamp, "short_live", gracePeriodMs, {
+          finalReason: "short_live",
+        });
         logger.log(
           `[直播监控] ${options.streamer} 直播时长不足 ${Math.round(minNormalLiveMs / 60_000)} 分钟（当前约 ${elapsedMinutes} 分钟），视为异常中断，进入 ${Math.round(gracePeriodMs / 1000)} 秒宽限期`,
+        );
+        return;
+      }
+
+      if (phase === "live" && disconnectGracePeriodMs > 0) {
+        enterGracePeriod(event.timestamp, "disconnect", disconnectGracePeriodMs, {
+          finalReason: "normal",
+        });
+        logger.log(
+          `[直播监控] ${options.streamer} 收到下播信号，进入 ${Math.round(disconnectGracePeriodMs / 1000)} 秒断流防抖宽限期`,
         );
         return;
       }
@@ -344,9 +372,21 @@ export function createMonitor(options: CreateMonitorOptions): MonitorController 
       }
 
       if (isShortLive(timestamp)) {
-        enterGracePeriod(timestamp, "short_live");
+        enterGracePeriod(timestamp, "short_live", gracePeriodMs, {
+          finalReason: "short_live",
+        });
         logger.log(
           `[直播监控] 轮询发现 ${options.streamer} 断流且直播时长不足 ${Math.round(minNormalLiveMs / 60_000)} 分钟，进入 ${Math.round(gracePeriodMs / 1000)} 秒宽限期`,
+        );
+        return true;
+      }
+
+      if (phase === "live" && disconnectGracePeriodMs > 0) {
+        enterGracePeriod(timestamp, "disconnect", disconnectGracePeriodMs, {
+          finalReason: "poll",
+        });
+        logger.log(
+          `[直播监控] 轮询发现 ${options.streamer} 断流，进入 ${Math.round(disconnectGracePeriodMs / 1000)} 秒防抖宽限期`,
         );
         return true;
       }

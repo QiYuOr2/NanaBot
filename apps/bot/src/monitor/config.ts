@@ -1,5 +1,9 @@
 import { readConfig } from "@nana/config";
-import { LIVE_GRACE_PERIOD_SECONDS, LIVE_MIN_NORMAL_DURATION_SECONDS } from "@nana/constants";
+import {
+  LIVE_DISCONNECT_GRACE_PERIOD_SECONDS,
+  LIVE_GRACE_PERIOD_SECONDS,
+  LIVE_MIN_NORMAL_DURATION_SECONDS,
+} from "@nana/constants";
 import { z } from "zod";
 
 export interface MonitorMessageConfig {
@@ -28,6 +32,8 @@ export interface MonitorStreamerConfig {
   messages: MonitorMessageConfig;
   /** 异常中断（超管切断 / 直播时长不足）宽限期（毫秒）。缺省使用监控默认值（10 分钟）。 */
   gracePeriodMs?: number;
+  /** 正常时长直播断流防抖宽限期（毫秒）。缺省使用监控默认值（5 分钟）。 */
+  disconnectGracePeriodMs?: number;
   /** 视为正常下播的最短直播时长（毫秒）。缺省使用监控默认值（30 分钟）。 */
   minNormalLiveMs?: number;
   wordCloud: StreamerWordCloudConfig;
@@ -44,6 +50,11 @@ const StreamerWordCloudConfigSchema = z.object({
 
 const LiveMonitorDefaultsSchema = z.object({
   gracePeriodSeconds: z.number().int().min(0).default(LIVE_GRACE_PERIOD_SECONDS),
+  disconnectGracePeriodSeconds: z
+    .number()
+    .int()
+    .min(0)
+    .default(LIVE_DISCONNECT_GRACE_PERIOD_SECONDS),
   minNormalLiveSeconds: z.number().int().min(0).default(LIVE_MIN_NORMAL_DURATION_SECONDS),
 });
 
@@ -56,6 +67,7 @@ const UpMonitorConfigSchema = z
         enableNotify: z.boolean().default(true),
         notifyGroups: z.array(z.number().int()),
         gracePeriodSeconds: z.number().int().min(0).optional(),
+        disconnectGracePeriodSeconds: z.number().int().min(0).optional(),
         minNormalLiveSeconds: z.number().int().min(0).optional(),
         messageTemplate: z.object({
           start: z.string(),
@@ -102,6 +114,7 @@ export function loadMonitorConfig(): MonitorConfig {
   const config = NanaMonitorConfigSchema.parse(readConfig());
   const defaults = config.liveMonitor ?? {
     gracePeriodSeconds: LIVE_GRACE_PERIOD_SECONDS,
+    disconnectGracePeriodSeconds: LIVE_DISCONNECT_GRACE_PERIOD_SECONDS,
     minNormalLiveSeconds: LIVE_MIN_NORMAL_DURATION_SECONDS,
   };
 
@@ -124,6 +137,8 @@ function toMonitorStreamerConfig(
   }
   const gracePeriodSeconds =
     config.liveMonitorConfig.gracePeriodSeconds ?? defaults.gracePeriodSeconds;
+  const disconnectGracePeriodSeconds =
+    config.liveMonitorConfig.disconnectGracePeriodSeconds ?? defaults.disconnectGracePeriodSeconds;
   const minNormalLiveSeconds =
     config.liveMonitorConfig.minNormalLiveSeconds ?? defaults.minNormalLiveSeconds;
 
@@ -145,6 +160,7 @@ function toMonitorStreamerConfig(
         : {}),
     },
     gracePeriodMs: gracePeriodSeconds * 1000,
+    disconnectGracePeriodMs: disconnectGracePeriodSeconds * 1000,
     minNormalLiveMs: minNormalLiveSeconds * 1000,
     wordCloud: {
       enabled: config.wordcloud?.enabled ?? false,

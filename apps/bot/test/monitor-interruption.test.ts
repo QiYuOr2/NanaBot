@@ -48,6 +48,7 @@ const baseStreamer: MonitorStreamerConfig = {
     liveEnd: "饭总下播了",
   },
   gracePeriodMs: 10 * 60 * 1000,
+  disconnectGracePeriodMs: 5 * 60 * 1000,
   minNormalLiveMs: 30 * 60 * 1000,
   wordCloud: { enabled: true, notifyGroups: [300001] },
 };
@@ -152,6 +153,7 @@ async function setupEnv(
     notifyGroupIds: baseStreamer.notifyGroups,
     messages: baseStreamer.messages,
     gracePeriodMs: baseStreamer.gracePeriodMs,
+    disconnectGracePeriodMs: baseStreamer.disconnectGracePeriodMs,
     minNormalLiveMs: baseStreamer.minNormalLiveMs,
   });
 
@@ -264,10 +266,10 @@ test("超管切断后宽限期内重开：发无 @all 恢复消息、延续原�
   expect(env.summaries).toEqual([]);
   expect(readLiveStatus(4629447, { rootDir: env.rootDir })?.live).toBe(true);
 
-  // 正常下播：两段弹幕仍在同一场次，且保留切断记录
+  // 正常下播：经过 5 分钟断流防抖宽限期后以原始下播时间收尾，两段弹幕仍在同一场次，且保留切断记录
   const normalEndAt = new Date(T0.getTime() + 90 * 60 * 1000);
   await captured.handlers?.onLiveEnd({ timestamp: normalEndAt });
-  await vi.advanceTimersByTimeAsync(10);
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
 
   expect(readDanmuSession(1, { rootDir: env.rootDir })).toMatchObject({
     endedAt: normalEndAt.toISOString(),
@@ -335,6 +337,75 @@ test("未开启弹幕词云时，超管切断仍会记录到数据库供站点�
     roomId: "4629447",
     reason: "未开词云切断",
   });
+
+  await env.cleanup();
+});
+
+test("播满 30 分钟后中途闪断撞上轮询兜底：进入 5 分钟宽限期不掐断，恢复后继续同一场录制", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(T0);
+
+  let liveFlag = true;
+  const env = await setupEnv({
+    pollIntervalMs: 5 * 60 * 1000,
+    isLive: async () => liveFlag,
+  });
+
+  await captured.handlers?.onLiveStart({ timestamp: T0, hasLiveTime: true });
+  await captured.handlers?.onIncomeDanmu({
+    timestamp: new Date(T0.getTime() + 10 * 60 * 1000),
+    content: "闪断前弹幕",
+    userId: 1,
+    username: "观众甲",
+  });
+
+  // 模拟播到 85 分钟时直播间闪断，刚好撞上第 90 分钟的轮询
+  await vi.advanceTimersByTimeAsync(85 * 60 * 1000);
+  liveFlag = false;
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+  // 进入 5 分钟防抖宽限期，不提前掐断、不推送词云/总结
+  expect(env.monitors.get(4629447)?.isInGracePeriod()).toBe(true);
+  expect(readDanmuSession(1, { rootDir: env.rootDir })?.endedAt).toBeNull();
+  expect(env.wordClouds).toEqual([]);
+  expect(env.summaries).toEqual([]);
+
+  // 2 分钟后主播恢复推流（哪怕没收到新的带 live_time 的 LIVE 包）
+  await vi.advanceTimersByTimeAsync(2 * 60 * 1000);
+  liveFlag = true;
+  await captured.handlers?.onIncomeDanmu({
+    timestamp: new Date(T0.getTime() + 92 * 60 * 1000),
+    content: "闪断恢复后弹幕",
+    userId: 2,
+    username: "观众乙",
+  });
+
+  // 5 分钟宽限期到期时二次校验 liveFlag=true -> 静默恢复，同一场次继续
+  await vi.advanceTimersByTimeAsync(3 * 60 * 1000);
+  expect(env.monitors.get(4629447)?.isInGracePeriod()).toBe(false);
+  expect(readDanmuSession(1, { rootDir: env.rootDir })?.endedAt).toBeNull();
+  expect(env.wordClouds).toEqual([]);
+  expect(env.summaries).toEqual([]);
+  // 静默恢复不补发群消息，只有最开始的 1 条开播通知
+  expect(env.sent).toHaveLength(1);
+
+  // 之后真正下播且漏收 PREPARING：再次轮询发现不在播，等 5 分钟确认后以 poll 收尾
+  liveFlag = false;
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(env.monitors.get(4629447)?.isInGracePeriod()).toBe(true);
+  expect(readDanmuSession(1, { rootDir: env.rootDir })?.endedAt).toBeNull();
+
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(readDanmuSession(1, { rootDir: env.rootDir })).toMatchObject({
+    closeReason: "poll",
+    msgCount: 2,
+  });
+  expect(readDanmuMessages(1, { rootDir: env.rootDir }).map((m) => m.content)).toEqual([
+    "闪断前弹幕",
+    "闪断恢复后弹幕",
+  ]);
+  expect(env.wordClouds).toEqual([300001]);
+  expect(env.summaries).toEqual([{ sessionId: 1, closeReason: "poll" }]);
 
   await env.cleanup();
 });

@@ -126,6 +126,8 @@ liveMonitor:
   # 超管切断或短时中断后的宽限期（秒），默认 600（10 分钟）；0 表示关闭宽限期。
   # 宽限期内重新开播视为同一场续播，不推送词云/总结，且重新开播通知不带 @all。
   gracePeriodSeconds: 600
+  # 正常时长直播断流（下播信号或轮询不在播）时的防抖宽限期（秒），默认 300（5 分钟）；0 表示关闭。
+  disconnectGracePeriodSeconds: 300
   # 视为正常下播的最短直播时长（秒），默认 1800（30 分钟）。不足此时长触发下播进入宽限期。
   minNormalLiveSeconds: 1800
 
@@ -141,6 +143,7 @@ up:
       notifyGroups: [100000003]
       # 可选，按主播覆盖顶层 liveMonitor 的默认宽限期与最短正常时长（秒）。
       # gracePeriodSeconds: 600
+      # disconnectGracePeriodSeconds: 300
       # minNormalLiveSeconds: 1800
       messageTemplate:
         # 支持 {uname}、{roomId}、{@all}。

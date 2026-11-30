@@ -229,7 +229,11 @@ export function createDanmuSink(recorder: DanmuRecorder): MonitorSink {
           return;
         case "live.ended":
           await recorder.finish(
-            event.reason === "cut_off" ? "cut_off" : "live.ended",
+            event.reason === "cut_off"
+              ? "cut_off"
+              : event.reason === "poll"
+                ? "poll"
+                : "live.ended",
             event.timestamp,
           );
           return;

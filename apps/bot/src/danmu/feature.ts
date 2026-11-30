@@ -28,7 +28,11 @@ export async function fetchIsLive(
   fetch?: typeof globalThis.fetch,
 ): Promise<boolean> {
   const statusByUid = await live.getLiveStatusByUids([streamer.uid], { fetch });
-  return statusByUid[String(streamer.uid)]?.live_status === 1;
+  const info = statusByUid[String(streamer.uid)];
+  if (!info) {
+    throw new Error(`未查询到 uid=${streamer.uid} 的直播状态`);
+  }
+  return info.live_status === 1;
 }
 
 /**
