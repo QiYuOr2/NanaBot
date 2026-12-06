@@ -17,7 +17,7 @@ NanaBot 是基于 pnpm workspace 与 Vite+（`vp`）的 TypeScript Monorepo，�
 
 ## 模块边界
 
-- **单一职责**：`src/` 按职责拆分，`index.ts` 仅作导出桶（barrel）。
+- **单一职责**：`src/` 按职责拆分，`index.ts` 仅作统一导出，不写业务逻辑。
 - **共享收口**：环境变量名、数据库文件名、推送目的（`PUSH_LOG_PURPOSES` / `PUSH_PURPOSE_LABELS`）等常量放 `@nana/constants`；项目根定位、口令读取（`readProjectAuthToken`）等通用逻辑放 `@nana/utils`。
 - **依赖隔离**：
   - `@tencent-connect/qqbot-*` 仅由 `@nana/qq` 依赖，该包不得依赖 NapCat、配置、存储或 bot 业务。
@@ -38,3 +38,11 @@ NanaBot 是基于 pnpm workspace 与 Vite+（`vp`）的 TypeScript Monorepo，�
 
 - 测试目录为 `tests/`（`apps/bot` 为 `test/`），统一从 `vite-plus/test` 导入测试 API。
 - 涉及存储、配置或文件系统的测试必须使用临时目录隔离，不得读写项目根目录的真实 `db/` 或 `nana.config.yaml`。
+
+## 协作与交付
+
+- 一次只做当前任务；发现范围外的问题只记录，不顺手修改或重构。
+- 需求与现有文档或接口约定冲突时，先说明并确认，不自行拍板。
+- 外部输入只在入口校验一次，不为猜测出来的低概率边界增加复杂度；排障先取一手事实（日志、返回值、最小复现）再改代码。
+- 界面改动以真实渲染结果验收，不写像素/坐标单测；说明文档只写已实现现状，计划放 `docs/plan/`。
+- 完成后简短交代：改了什么、实际跑了哪些验证（如 `vp check` / `vp test`，未验证项明确标出）；确有风险或遗留问题再提，无则省略。
