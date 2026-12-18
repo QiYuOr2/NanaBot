@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { QQClient } from "../src/index.ts";
-import { QQSendError } from "../src/errors.ts";
+import { isAtAllQuotaLimitError, QQSendError, toQQSendError } from "../src/errors.ts";
 import type { QQMessagePart } from "../src/types.ts";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -127,4 +127,23 @@ test.each<{ name: string; openid: string; parts: QQMessagePart[] }>([
   const { client, requests } = harness();
   await expect(client.sendGroupMessage(openid, parts)).rejects.toBeInstanceOf(QQSendError);
   expect(requests).toEqual([]);
+});
+
+test("isAtAllQuotaLimitError 识别官方 @全体 次数超限错误码，且不误判非次数权限错误", () => {
+  expect(isAtAllQuotaLimitError(new QQSendError("AT_EVERYONE_TIMES", { code: 304019 }))).toBe(true);
+  expect(isAtAllQuotaLimitError(new QQSendError("@次数鉴权失败", { code: 1100304 }))).toBe(true);
+  expect(isAtAllQuotaLimitError({ err_code: 304019, message: "hit limit" })).toBe(true);
+  expect(isAtAllQuotaLimitError(new QQSendError("主动消息超过频控", { code: 40034100 }))).toBe(
+    true,
+  );
+  expect(isAtAllQuotaLimitError(new QQSendError("机器人不是群管理员", { code: 40034105 }))).toBe(
+    false,
+  );
+  expect(isAtAllQuotaLimitError(new QQSendError("@全体成员发送被拒绝", { code: 40034105 }))).toBe(
+    false,
+  );
+
+  const wrapped = toQQSendError({ err_code: 304019, message: "AT_EVERYONE_TIMES" });
+  expect(wrapped.code).toBe(304019);
+  expect(wrapped.kind).toBe("permission_or_limit");
 });

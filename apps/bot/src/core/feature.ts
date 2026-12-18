@@ -11,6 +11,7 @@ import type { MessagePart } from "../message/parts.ts";
 
 export interface FeatureContext {
   accountId: string;
+  provider?: "official" | "napcat";
   adminGroupId?: number;
   logger: Logger;
   onConnectionState(handler: (state: PlatformConnectionState) => void): () => void;
