@@ -524,3 +524,146 @@ test("@全体因非次数限制权限错误失败时，不降级重发并发送�
 
   if (typeof stopMonitor === "function") await stopMonitor();
 });
+
+test.each([
+  { code: 304019, message: "AT_EVERYONE_TIMES" },
+  { code: 1100304, message: "@次数鉴权失败" },
+])("@全体 返回官方限额错误码 $code 时降级重发", async ({ code, message }) => {
+  vi.useFakeTimers();
+  const rootDir = createRootDir();
+  const sent: SentGroup[] = [];
+  const adminSent: SentAdmin[] = [];
+  const monitors = new Map<number, MonitorController>();
+  const { QQSendError } = await import("@nana/qq");
+
+  const context = createContext(sent, {
+    adminSent,
+    onSendGroup: (_groupId, segments) => {
+      if (segments.some((segment) => segment.type === "atAll")) {
+        throw new QQSendError(message, { code });
+      }
+    },
+  });
+
+  const monitorFeature = createMonitorFeature({
+    rootDir,
+    monitors,
+    checkLiveStatus: async () => false,
+  });
+
+  const stopMonitor = await monitorFeature.setup(context, {
+    roomId: baseStreamer.roomId,
+    streamer: baseStreamer.streamer,
+    notifyEnabled: true,
+    notifyGroupIds: [200001],
+    messages: baseStreamer.messages,
+  });
+
+  await captured.handlers?.onLiveStart({ timestamp: T0, hasLiveTime: true });
+  await vi.advanceTimersByTimeAsync(0);
+
+  expect(sent).toEqual([
+    {
+      groupId: 200001,
+      purpose: "live.start",
+      text: "饭总开播了 https://live.bilibili.com/4629447",
+      hasAtAll: false,
+    },
+  ]);
+  expect(adminSent).toHaveLength(1);
+  expect(adminSent[0]?.label).toBe("降级通知");
+
+  if (typeof stopMonitor === "function") await stopMonitor();
+});
+
+test("官方通道同一自然日多次开播自动省略后续 @全体，跨北京时间零点后恢复", async () => {
+  vi.useFakeTimers();
+  // 北京时间 2026-08-22 23:00:00
+  vi.setSystemTime(new Date("2026-08-22T15:00:00.000Z"));
+  const sent: SentGroup[] = [];
+  const { createNapcatMonitorSink } = await import("../src/monitor/sinks/napcat.ts");
+
+  const context: FeatureContext = {
+    ...createContext(sent),
+    provider: "official",
+  };
+  const sinkA = createNapcatMonitorSink(context, [200001], true);
+  const sinkB = createNapcatMonitorSink(context, [200001], true);
+
+  await sinkA.handle({
+    type: "live.started",
+    roomId: 4629447,
+    streamer: "饭总",
+    message: "饭总开播了 {@all}",
+    timestamp: new Date(),
+  });
+  // 同日第二场（哪怕是同群另一个主播）直接省略 @全体，不再先撞错
+  await sinkB.handle({
+    type: "live.started",
+    roomId: 4629448,
+    streamer: "二号主播",
+    message: "二号主播 {@all} 开播了",
+    timestamp: new Date(),
+  });
+
+  // 推进 2 小时到北京时间 2026-08-23 01:00:00（跨自然日）
+  vi.setSystemTime(new Date("2026-08-22T17:00:00.000Z"));
+  await sinkA.handle({
+    type: "live.started",
+    roomId: 4629447,
+    streamer: "饭总",
+    message: "饭总开播了 {@all}",
+    timestamp: new Date(),
+  });
+
+  expect(sent).toEqual([
+    { groupId: 200001, purpose: "live.start", text: "饭总开播了 ", hasAtAll: true },
+    { groupId: 200001, purpose: "live.start", text: "二号主播 开播了", hasAtAll: false },
+    { groupId: 200001, purpose: "live.start", text: "饭总开播了 ", hasAtAll: true },
+  ]);
+});
+
+test("降级重发成功后管理群通知失败不会误报失败，也不中断后续群推送", async () => {
+  const sent: SentGroup[] = [];
+  const { QQSendError } = await import("@nana/qq");
+  const { createNapcatMonitorSink } = await import("../src/monitor/sinks/napcat.ts");
+  const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+
+  const context: FeatureContext = {
+    ...createContext(sent, {
+      onSendGroup: (groupId, segments) => {
+        if (groupId === 200001 && segments.some((segment) => segment.type === "atAll")) {
+          throw new QQSendError("AT_EVERYONE_TIMES", { code: 304019 });
+        }
+      },
+    }),
+    provider: "official",
+    logger,
+    sendAdminMsg: async () => {
+      throw new Error("管理群未绑定");
+    },
+  };
+
+  const sink = createNapcatMonitorSink(context, [200001, 200002], true);
+  await sink.handle({
+    type: "live.started",
+    roomId: 4629447,
+    streamer: "饭总",
+    message: "饭总开播了 {@all}",
+    timestamp: T0,
+  });
+
+  expect(sent).toEqual([
+    { groupId: 200001, purpose: "live.start", text: "饭总开播了", hasAtAll: false },
+    { groupId: 200002, purpose: "live.start", text: "饭总开播了 ", hasAtAll: true },
+  ]);
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("已降级重发"));
+  expect(logger.error).toHaveBeenCalledWith(
+    expect.stringContaining("发送管理群通知失败"),
+    expect.any(Error),
+  );
+  expect(logger.error).not.toHaveBeenCalledWith(
+    expect.stringContaining('发送 "饭总" 开播通知失败'),
+    expect.anything(),
+  );
+});

@@ -97,6 +97,7 @@ export function createApp(options: CreateAppOptions): App {
 
   const featureContext: FeatureContext = {
     accountId,
+    provider: "napcat",
     adminGroupId: options.adminGroupId,
     logger,
     onCleanup: (cleanup) => cleanupManager.add(cleanup),

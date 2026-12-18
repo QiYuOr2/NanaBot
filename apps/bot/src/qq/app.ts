@@ -114,6 +114,7 @@ export function createOfficialApp(options: OfficialAppOptions): BotApp {
 
   const context: FeatureContext = {
     accountId: account.id,
+    provider: "official",
     adminGroupId: account.adminGroupId,
     logger,
     onCleanup: (cleanup) => cleanups.add(cleanup),
