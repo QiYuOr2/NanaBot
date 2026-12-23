@@ -81,11 +81,12 @@ message:
   commands:
     enabled: true
     prefix: "/"
-  # 内置别名已有「状态 / 帮助 / 直播」；这里演示新增且不冲突的别名。
+  # 内置别名已有「状态 / 帮助 / 直播 / 排名 / 榜单」；这里演示新增且不冲突的别名。
   commandAliases:
     status: [state]
     help: [usage]
     live: [rooms]
+    rank: [appstore]
   # 账号级 message 可覆盖这里的顶层字段；深浅层配置均按字段合并。
   rules:
     enabled: false
@@ -120,6 +121,14 @@ message:
     commandUserMs: 3000
     ruleUserMs: 3000
     ruleConversationMs: 1000
+    aiUserMs: 5000
+  # 自然语言 AI 榜单查询（复用 apps/bot/.env 中的 DEEPSEEK_API_KEY）。
+  # /rank 指令无需开启此项即可直接查榜单；开启后，群聊 @机器人 或私聊发送自然语言也会走 AI 工具调用。
+  ai:
+    enabled: false
+    requireAtInGroup: true
+    privateEnabled: true
+    defaultCountry: cn
 
 # 直播异常中断默认参数（可选；可在单个主播的 liveMonitorConfig 中覆盖）。
 liveMonitor:

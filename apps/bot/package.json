@@ -9,6 +9,7 @@
     "test:email": "node scripts/send-test-email.mjs"
   },
   "dependencies": {
+    "@nana/app-rank": "workspace:*",
     "@nana/bilibili-api": "workspace:*",
     "@nana/config": "workspace:*",
     "@nana/constants": "workspace:*",

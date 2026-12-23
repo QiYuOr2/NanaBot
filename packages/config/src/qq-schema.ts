@@ -70,8 +70,20 @@ export const messageConfigSchema = z
         commandUserMs: z.number().int().nonnegative().optional(),
         ruleUserMs: z.number().int().nonnegative().optional(),
         ruleConversationMs: z.number().int().nonnegative().optional(),
+        aiUserMs: z.number().int().nonnegative().optional(),
         userMs: z.number().int().nonnegative().optional(),
         conversationMs: z.number().int().nonnegative().optional(),
+      })
+      .strict()
+      .optional(),
+    ai: z
+      .object({
+        enabled: z.boolean().optional(),
+        requireAtInGroup: z.boolean().optional(),
+        privateEnabled: z.boolean().optional(),
+        defaultCountry: z.string().min(2).max(16).optional(),
+        model: z.string().min(1).max(100).optional(),
+        baseUrl: z.string().url().optional(),
       })
       .strict()
       .optional(),
@@ -84,17 +96,19 @@ export const messageConfigSchema = z
       ...message.commandAliases,
     } as Record<string, string | string[]>;
     for (const [command, rawAliases] of Object.entries(configuredAliases)) {
-      if (!["status", "help", "live"].includes(command.toLowerCase())) {
+      if (!["status", "help", "live", "rank"].includes(command.toLowerCase())) {
         context.addIssue({
           code: "custom",
           path: ["commandAliases", command],
-          message: "别名目标必须是 status、help 或 live",
+          message: "别名目标必须是 status、help、live 或 rank",
         });
       }
       for (const alias of Array.isArray(rawAliases) ? rawAliases : [rawAliases]) {
         const normalized = alias.toLowerCase();
         if (
-          ["status", "help", "live", "状态", "帮助", "直播"].includes(normalized) ||
+          ["status", "help", "live", "rank", "状态", "帮助", "直播", "排名", "榜单"].includes(
+            normalized,
+          ) ||
           aliasOwners.has(normalized)
         ) {
           context.addIssue({

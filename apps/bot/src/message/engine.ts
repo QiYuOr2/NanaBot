@@ -1,3 +1,10 @@
+import {
+  createRssChartCache,
+  formatAppRankReply,
+  parseDirectRankQuery,
+  queryAppRank,
+  runAppRankAgent,
+} from "@nana/app-rank";
 import { readAllLiveStatus } from "@nana/storage";
 import { writePushLog } from "@nana/storage";
 import { PUSH_PURPOSE_LABELS } from "@nana/constants";
@@ -11,6 +18,7 @@ export { normalizeNapcatMessage, normalizeOfficialMessage } from "./platform.ts"
 const DEDUP_TTL_MS = 10 * 60_000;
 const MAX_DEDUP = 10_000;
 const MAX_COOLDOWNS = 10_000;
+const defaultAppRankCache = createRssChartCache();
 
 export interface CommandContext {
   message: IncomingMessage;
@@ -135,6 +143,62 @@ export const builtInCommands: readonly CommandDefinition[] = [
           })
           .join("\n"),
       );
+    },
+  },
+  {
+    name: "rank",
+    aliases: ["排名", "榜单"],
+    description: "查询 App Store 应用/游戏排名（支持自然语言）",
+    permission: "everyone",
+    execute: async ({ args, config, runtime, reply }) => {
+      const rawQuery = args.join(" ").trim();
+      if (!rawQuery) {
+        await reply(
+          "用法：/rank <应用名/ID> [地区]，或直接输入自然语言，例如：/rank 原神 日区、/rank 帮我查下原神和星铁国区畅销榜排名",
+        );
+        return;
+      }
+      const cache = runtime.appRankCache ?? defaultAppRankCache;
+      const direct = parseDirectRankQuery(rawQuery, config.ai.defaultCountry);
+      try {
+        if (direct) {
+          const result = await queryAppRank(direct, {
+            fetch: runtime.appRankFetch,
+            cache,
+          });
+          await reply(formatAppRankReply(result));
+          return;
+        }
+        const apiKey = runtime.deepseekApiKey?.trim();
+        if (apiKey) {
+          const agentResult = await runAppRankAgent({
+            apiKey,
+            query: rawQuery,
+            defaultCountry: config.ai.defaultCountry,
+            model: config.ai.model,
+            baseUrl: config.ai.baseUrl,
+            fetch: runtime.appRankFetch,
+            cache,
+          });
+          await reply(agentResult.reply);
+          return;
+        }
+        // 未配置 DEEPSEEK_API_KEY 时退回直接查询，并在未命中时提示用法。
+        const fallback = await queryAppRank(
+          { term: rawQuery, country: config.ai.defaultCountry },
+          { fetch: runtime.appRankFetch, cache },
+        );
+        if (fallback.found) {
+          await reply(formatAppRankReply(fallback));
+          return;
+        }
+        await reply(
+          `未找到「${rawQuery}」。当前未配置 DEEPSEEK_API_KEY，请使用「/rank 应用名 [地区]」格式，例如：/rank 原神 日区`,
+        );
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        await reply(`查询排名失败：${reason}`);
+      }
     },
   },
 ];
@@ -292,44 +356,96 @@ async function handleMessage(
       });
       return;
     }
-    if (!config.rules.enabled) return;
-    const response = matchMessageRules(
-      message.text,
-      config.rules.items,
-      config.rules.stopOnFirstMatch,
-    );
-    if (!response) return;
-    const matchedRule = config.rules.items.find(
-      (rule) => rule.enabled && matchesRule(message.text, rule),
-    );
-    if (
-      !takeCooldown(
-        cooldowns,
-        `${message.accountId}:rule:${message.senderId}`,
-        config.cooldown.ruleUserMs,
-        config.cooldown.enabled,
-        currentTime,
-      )
-    ) {
-      logger.debug?.(`[message] rule user cooldown key=${key}`);
+    if (config.rules.enabled) {
+      const response = matchMessageRules(
+        message.text,
+        config.rules.items,
+        config.rules.stopOnFirstMatch,
+      );
+      if (response) {
+        const matchedRule = config.rules.items.find(
+          (rule) => rule.enabled && matchesRule(message.text, rule),
+        );
+        if (
+          !takeCooldown(
+            cooldowns,
+            `${message.accountId}:rule:${message.senderId}`,
+            config.cooldown.ruleUserMs,
+            config.cooldown.enabled,
+            currentTime,
+          )
+        ) {
+          logger.debug?.(`[message] rule user cooldown key=${key}`);
+          return;
+        }
+        if (
+          !takeCooldown(
+            cooldowns,
+            `${message.accountId}:rule:${message.conversationId}`,
+            config.cooldown.ruleConversationMs,
+            config.cooldown.enabled,
+            currentTime,
+          )
+        ) {
+          logger.debug?.(`[message] rule conversation cooldown key=${key}`);
+          return;
+        }
+        logger.info(
+          `[message] rule account=${message.accountId} platform=${message.platform} scene=${message.scene} message=${message.id} rule=${matchedRule?.id ?? "unknown"}`,
+        );
+        await sendResponse(context, runtime, logger, message, response, "message.auto-reply");
+        return;
+      }
+    }
+
+    if (!config.ai.enabled) return;
+    const allowAiScene =
+      message.scene === "group"
+        ? !config.ai.requireAtInGroup || message.isAtBot
+        : config.ai.privateEnabled;
+    if (!allowAiScene) return;
+    const apiKey = runtime.deepseekApiKey?.trim();
+    if (!apiKey) {
+      logger.debug?.(`[message] ai skipped (missing DEEPSEEK_API_KEY) key=${key}`);
       return;
     }
     if (
       !takeCooldown(
         cooldowns,
-        `${message.accountId}:rule:${message.conversationId}`,
-        config.cooldown.ruleConversationMs,
+        `${message.accountId}:ai:${message.senderId}`,
+        config.cooldown.aiUserMs,
         config.cooldown.enabled,
         currentTime,
       )
     ) {
-      logger.debug?.(`[message] rule conversation cooldown key=${key}`);
+      logger.debug?.(`[message] ai cooldown key=${key}`);
       return;
     }
     logger.info(
-      `[message] rule account=${message.accountId} platform=${message.platform} scene=${message.scene} message=${message.id} rule=${matchedRule?.id ?? "unknown"}`,
+      `[message] ai account=${message.accountId} platform=${message.platform} scene=${message.scene} message=${message.id}`,
     );
-    await sendResponse(context, runtime, logger, message, response, "message.auto-reply");
+    const cache = runtime.appRankCache ?? defaultAppRankCache;
+    let aiReply: string;
+    try {
+      const agentResult = await runAppRankAgent({
+        apiKey,
+        query: message.text.trim(),
+        defaultCountry: config.ai.defaultCountry,
+        model: config.ai.model,
+        baseUrl: config.ai.baseUrl,
+        fetch: runtime.appRankFetch,
+        cache,
+      });
+      aiReply = agentResult.reply;
+    } catch (error) {
+      logger.error(
+        `[message] AI 查询失败 account=${message.accountId} message=${message.id}`,
+        error,
+      );
+      const reason = error instanceof Error ? error.message : String(error);
+      aiReply = `查询失败：${reason}`;
+    }
+    await sendResponse(context, runtime, logger, message, aiReply, "message.ai");
   } catch (error) {
     logger.error(
       `[message] 处理消息失败 account=${message.accountId} message=${message.id}`,
@@ -372,7 +488,7 @@ async function sendResponse(
   logger: Logger,
   message: IncomingMessage,
   response: string,
-  purpose: "message.command" | "message.auto-reply",
+  purpose: "message.command" | "message.auto-reply" | "message.ai",
 ) {
   const text = response.slice(0, 2_000);
   try {

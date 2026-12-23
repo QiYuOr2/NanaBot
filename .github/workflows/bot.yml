@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "apps/bot/**"
+      - "packages/app-rank/**"
       - "packages/bilibili-api/**"
       - "packages/config/**"
       - "packages/constants/**"
@@ -59,6 +60,9 @@ jobs:
 
       - name: Build bot dependencies
         run: pnpm --filter "@nana/bot^..." --workspace-concurrency=1 run build
+
+      - name: Test app-rank
+        run: pnpm --filter "@nana/app-rank" run test
 
       - name: Test bot
         run: pnpm --filter "@nana/bot" run test
