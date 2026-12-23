@@ -1,3 +1,5 @@
+import type { RssChartCache } from "@nana/app-rank";
+
 export type MessagePlatform = "napcat" | "official";
 export type MessageScene = "group" | "private";
 
@@ -91,6 +93,15 @@ export interface MessageConfig {
     commandUserMs: number;
     ruleUserMs: number;
     ruleConversationMs: number;
+    aiUserMs: number;
+  };
+  ai: {
+    enabled: boolean;
+    requireAtInGroup: boolean;
+    privateEnabled: boolean;
+    defaultCountry: string;
+    model?: string;
+    baseUrl?: string;
   };
 }
 
@@ -105,4 +116,7 @@ export interface MessageRuntime {
   startedAt: number;
   rootDir: string;
   roomIds: number[];
+  deepseekApiKey?: string;
+  appRankFetch?: typeof globalThis.fetch;
+  appRankCache?: RssChartCache;
 }

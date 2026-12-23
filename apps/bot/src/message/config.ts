@@ -1,3 +1,4 @@
+import { DEFAULT_COUNTRY, normalizeCountryCode } from "@nana/app-rank";
 import { messageConfigSchema } from "@nana/config";
 import type { MessageConfig } from "./types.ts";
 
@@ -51,6 +52,15 @@ const resolvedMessageConfigSchema = messageConfigSchema.transform((input) => ({
     ruleUserMs: input.cooldown?.ruleUserMs ?? input.cooldown?.userMs ?? 3000,
     ruleConversationMs:
       input.cooldown?.ruleConversationMs ?? input.cooldown?.conversationMs ?? 1000,
+    aiUserMs: input.cooldown?.aiUserMs ?? 5000,
+  },
+  ai: {
+    enabled: input.ai?.enabled ?? false,
+    requireAtInGroup: input.ai?.requireAtInGroup ?? true,
+    privateEnabled: input.ai?.privateEnabled ?? true,
+    defaultCountry: normalizeCountryCode(input.ai?.defaultCountry, DEFAULT_COUNTRY),
+    ...(input.ai?.model ? { model: input.ai.model } : {}),
+    ...(input.ai?.baseUrl ? { baseUrl: input.ai.baseUrl } : {}),
   },
 }));
 
@@ -70,7 +80,7 @@ export function mergeMessageConfig(globalConfig: unknown, accountConfig?: unknow
     accountConfig && typeof accountConfig === "object" ? accountConfig : {}
   ) as Record<string, unknown>;
   const merged: Record<string, unknown> = { ...globalValue, ...accountValue };
-  for (const section of ["commands", "rules", "admins", "cooldown"]) {
+  for (const section of ["commands", "rules", "admins", "cooldown", "ai"]) {
     const value = mergeSection(globalValue[section], accountValue[section]);
     if (value) merged[section] = value;
   }

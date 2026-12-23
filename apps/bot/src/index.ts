@@ -225,6 +225,7 @@ async function main(): Promise<void> {
         startedAt: processStartedAt,
         rootDir: projectRoot,
         roomIds: streamers.map((streamer) => streamer.roomId),
+        ...(summaryApiKey ? { deepseekApiKey: summaryApiKey } : {}),
       },
       logger: accountLogger,
     });

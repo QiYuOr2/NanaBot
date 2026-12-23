@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
+import { createRssChartCache } from "@nana/app-rank";
 import type { NapcatIncomingEvent } from "@nana/napcat";
 import type { QQIncomingMessage } from "@nana/qq";
 import { readPushLogs, writeLiveStatus } from "@nana/storage";
@@ -62,7 +63,12 @@ function runtime(rootDir: string, roomIds: number[] = []): MessageRuntime {
   };
 }
 
-function harness(config: unknown, rootDir: string, accountConfig?: unknown) {
+function harness(
+  config: unknown,
+  rootDir: string,
+  accountConfig?: unknown,
+  runtimeOverrides?: Partial<MessageRuntime>,
+) {
   const replies: string[] = [];
   let handler: ((message: IncomingMessage) => void | Promise<void>) | undefined;
   const context = {
@@ -96,7 +102,7 @@ function harness(config: unknown, rootDir: string, accountConfig?: unknown) {
   createMessageFeature().setup(context, {
     config,
     accountConfig,
-    runtime: runtime(rootDir),
+    runtime: { ...runtime(rootDir), ...runtimeOverrides },
     logger: context.logger,
   });
   return { replies, send: async (message: IncomingMessage) => handler?.(message) };
@@ -527,5 +533,147 @@ describe("dispatcher", () => {
     ]);
     expect(passive.every((reply) => !reply.includes("<@"))).toBe(true);
     expect(proactive).toEqual([]);
+  });
+
+  test("/rank supports direct iTunes query and AI natural language tool calling", async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), "nana-message-"));
+    temporaryRoots.push(rootDir);
+    let aiTurn = 0;
+    const mockFetch: typeof globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("api.deepseek.com")) {
+        aiTurn += 1;
+        if (aiTurn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  message: {
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: "call_rank_1",
+                        type: "function",
+                        function: {
+                          name: "query_app_rank",
+                          arguments: JSON.stringify({ app_name: "原神", country: "jp" }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: "原神日区畅销榜总榜 #1，游戏榜 #1；免费榜未进前 1。",
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/search?")) {
+        return new Response(
+          JSON.stringify({
+            resultCount: 1,
+            results: [
+              {
+                trackId: 1467190251,
+                trackName: "原神",
+                bundleId: "com.miHoYo.Yuanshen",
+                price: 0,
+                formattedPrice: "免费",
+                primaryGenreId: 6014,
+                primaryGenreName: "Games",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/topgrossingapplications/")) {
+        return new Response(
+          JSON.stringify({
+            feed: {
+              updated: { label: "2026-12-23T08:00:00Z" },
+              entry: [
+                {
+                  "im:name": { label: "原神" },
+                  id: {
+                    attributes: { "im:id": "1467190251", "im:bundleId": "com.miHoYo.Yuanshen" },
+                  },
+                },
+              ],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          feed: {
+            entry: [
+              { "im:name": { label: "其他应用" }, id: { attributes: { "im:id": "999999" } } },
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+
+    const result = harness(
+      {
+        cooldown: { enabled: false },
+        ai: { enabled: true, requireAtInGroup: true, defaultCountry: "cn" },
+      },
+      rootDir,
+      undefined,
+      {
+        deepseekApiKey: "fake-deepseek-key",
+        appRankFetch: mockFetch,
+        appRankCache: createRssChartCache(),
+      },
+    );
+
+    // 1. 直接查榜单（不触发 AI）
+    await result.send(incoming({ id: "rank-direct", text: "/rank 原神" }));
+    expect(result.replies[0]).toContain("原神（国区 App Store）");
+    expect(result.replies[0]).toContain("畅销榜：总榜 #1 / 游戏榜 #1");
+    expect(aiTurn).toBe(0);
+
+    // 2. 群聊未 @ 机器人时不触发 AI
+    await result.send(
+      incoming({
+        id: "group-no-at",
+        scene: "group",
+        conversationId: "10001",
+        text: "帮我查一下原神日服畅销榜排名",
+        isAtBot: false,
+      }),
+    );
+    expect(result.replies).toHaveLength(1);
+
+    // 3. 群聊 @ 机器人触发 AI 自然语言工具调用，并记录 message.ai 日志
+    await result.send(
+      incoming({
+        id: "group-at-ai",
+        scene: "group",
+        conversationId: "10001",
+        text: "帮我查一下原神日服畅销榜排名",
+        isAtBot: true,
+      }),
+    );
+    expect(result.replies[1]).toContain("原神日区畅销榜总榜 #1");
+    expect(aiTurn).toBe(2);
+    const logs = readPushLogs({ rootDir });
+    expect(logs.some((log) => log.purpose === "message.ai" && log.success)).toBe(true);
   });
 });

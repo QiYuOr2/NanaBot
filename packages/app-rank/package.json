@@ -1,0 +1,26 @@
+{
+  "name": "@nana/app-rank",
+  "version": "0.0.0",
+  "private": true,
+  "description": "查询 App Store 应用与游戏榜单排名（畅销榜、免费/付费榜），支持 AI 自然语言工具调用。",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "vp pack",
+    "dev": "vp pack --watch",
+    "test": "vp test",
+    "check": "vp check"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
